@@ -333,22 +333,64 @@ class MatchupAnalyzer:
         self.phases = sorted({e.phase for e in events})
 
     def resolve_player(self, name: str, pool: list[str]) -> str | None:
-        """Case-insensitive exact or partial match for a player name."""
-        query = name.strip().lower()
+        """Smart case-insensitive match supporting both full names and Cricsheet initials.
+
+        Examples:
+            "Gautam Gambhir"   -> "G Gambhir"
+            "Sachin Tendulkar" -> "SR Tendulkar"
+            "Virat Kohli"      -> "V Kohli"
+            "MS Dhoni"         -> "MS Dhoni"
+            "Jasprit Bumrah"   -> "JJ Bumrah"
+            "Shane Warne"      -> "SK Warne"
+        """
+        query = re.sub(r"\s+", " ", name.strip().lower())
         if not query:
             return None
+
+        # 1. Exact match
         for p in pool:
             if p.lower() == query:
                 return p
+
+        # 2. Direct substring match
         for p in pool:
             if query in p.lower():
                 return p
-        # Token match (e.g., "kohli" -> "Virat Kohli")
+
         tokens = query.split()
+        # 3. All query tokens present in player name
         for p in pool:
             pl = p.lower()
             if all(t in pl for t in tokens):
                 return p
+
+        # 4. Cricsheet initial + last-name match (e.g. "gautam gambhir" -> "G Gambhir")
+        if len(tokens) >= 2:
+            last = tokens[-1]
+            first_initial = tokens[0][0]
+            all_initials = "".join(t[0] for t in tokens[:-1])
+            candidates: list[tuple[int, str]] = []
+            for p in pool:
+                ptokens = p.lower().split()
+                if not ptokens:
+                    continue
+                if ptokens[-1] != last:
+                    continue
+                p_given = ptokens[0]
+                if p_given == all_initials:
+                    candidates.append((3, p))
+                elif p_given.startswith(first_initial):
+                    candidates.append((2, p))
+            if candidates:
+                candidates.sort(key=lambda x: x[0], reverse=True)
+                return candidates[0][1]
+
+        # 5. Exact surname match fallback (prefer unique match)
+        last = tokens[-1]
+        last_matches = [p for p in pool if p.lower().split()[-1] == last]
+        if len(last_matches) == 1:
+            return last_matches[0]
+
         return None
 
     def _filter_events(

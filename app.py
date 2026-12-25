@@ -169,19 +169,27 @@ if not os.getenv("GEMINI_API_KEY"):
 
 
 @st.cache_resource(show_spinner="Loading cricket ball-by-ball dataset...")
-def load_analyzer(dataset_path: str | None = None) -> MatchupAnalyzer:
-    events = load_csv_dataset(dataset_path) if dataset_path else build_sample_dataset()
-    return MatchupAnalyzer(events)
+def load_analyzer(dataset_paths: tuple[str, ...]) -> MatchupAnalyzer:
+    if not dataset_paths:
+        return MatchupAnalyzer(build_sample_dataset())
+    all_events = []
+    for p in dataset_paths:
+        all_events.extend(load_csv_dataset(p))
+    return MatchupAnalyzer(all_events)
 
 
-def _find_local_datasets() -> dict[str, str]:
-    found: dict[str, str] = {}
+def _find_local_datasets() -> dict[str, tuple[str, ...]]:
+    found: dict[str, tuple[str, ...]] = {}
+    all_paths: list[str] = []
     data_dir = Path("data")
     if data_dir.exists():
         for key, url in CRICSHEET_URLS.items():
             candidate = data_dir / url.rsplit("/", 1)[-1]
             if candidate.exists():
-                found[f"Worldwide {key.upper()} (Cricsheet)"] = str(candidate)
+                found[f"Worldwide {key.upper()} (Cricsheet)"] = (str(candidate),)
+                all_paths.append(str(candidate))
+    if len(all_paths) > 1:
+        found = {"🌍 All Downloaded Formats (Combined)": tuple(all_paths), **found}
     return found
 
 
@@ -351,14 +359,14 @@ def render_matchup_visuals(
 with st.sidebar:
     st.markdown("## ⚙️ Controls")
     dataset_options = _find_local_datasets()
-    dataset_options["Built-in sample (demo only)"] = ""
+    dataset_options["Built-in sample (demo only)"] = ()
 
     selected_label = st.selectbox(
         "Active dataset",
         options=list(dataset_options.keys()),
         index=0,
     )
-    selected_path = dataset_options[selected_label] or None
+    selected_paths = dataset_options[selected_label]
 
     with st.expander("🌍 Download Worldwide Data"):
         dl_choice = st.selectbox(
@@ -367,11 +375,20 @@ with st.sidebar:
             index=sorted(CRICSHEET_URLS.keys()).index("t20s"),
             format_func=lambda k: k.upper(),
         )
-        if st.button("Download Now", use_container_width=True):
+        if st.button("Download Selected", use_container_width=True):
             with st.spinner(f"Downloading {dl_choice.upper()} archive..."):
                 try:
                     out_file = download_cricsheet_dataset(dl_choice)
                     st.success(f"Saved `{out_file}`! Select it above.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Download failed: {exc}")
+        if st.button("Download ALL (T20I + ODI + Test + IPL)", use_container_width=True):
+            with st.spinner("Downloading all historical & current formats from Cricsheet..."):
+                try:
+                    for key in ("t20s", "odis", "tests", "ipl"):
+                        download_cricsheet_dataset(key)
+                    st.success("Downloaded T20Is, ODIs, Tests & IPL! Select 'All Downloaded Formats' above.")
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Download failed: {exc}")
@@ -388,7 +405,7 @@ with st.sidebar:
 
     has_key = bool(os.getenv("GEMINI_API_KEY"))
 
-analyzer = load_analyzer(selected_path)
+analyzer = load_analyzer(selected_paths)
 agent = CricketMatchupAgent(analyzer, use_llm=has_key)
 
 with st.sidebar:
@@ -408,7 +425,7 @@ with st.sidebar:
 
 ai_badge_cls = "badge badge-ai-on" if has_key else "badge"
 ai_badge_txt = "✨ Gemini AI: ON" if has_key else "📊 Local Stats Mode"
-source_txt = selected_label if selected_path else "Demo Sample"
+source_txt = selected_label if selected_paths else "Demo Sample"
 
 st.markdown(
     f"""
