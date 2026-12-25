@@ -702,6 +702,7 @@ class CricketMatchupAgent:
             "3. Matchup edge prediction (who has the upper hand and why).\n"
             "Keep it concise and clearly note that this is AI-assisted analysis outside the local CSV dataset."
         )
+        last_error: str | None = None
         try:
             from google.genai import types  # type: ignore
             resp = self.llm_client.models.generate_content(
@@ -713,7 +714,8 @@ class CricketMatchupAgent:
             )
             if getattr(resp, "text", None):
                 return f"=== AI Worldwide Matchup Analysis: {batter} vs {bowler} ===\n\n{resp.text.strip()}"
-        except Exception:
+        except Exception as exc:
+            last_error = str(exc)
             try:
                 resp = self.llm_client.models.generate_content(
                     model="gemini-2.5-flash",
@@ -721,8 +723,13 @@ class CricketMatchupAgent:
                 )
                 if getattr(resp, "text", None):
                     return f"=== AI Worldwide Matchup Analysis: {batter} vs {bowler} ===\n\n{resp.text.strip()}"
-            except Exception:
-                return None
+            except Exception as exc2:
+                last_error = str(exc2)
+        if last_error:
+            return (
+                f"Gemini API error while analyzing {batter} vs {bowler}:\n{last_error}\n\n"
+                "Check that your GEMINI_API_KEY is valid and has quota available."
+            )
         return None
 
     def answer(self, query: str) -> str:
